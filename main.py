@@ -4,7 +4,42 @@ domain = "www.münchen.com"
 parts = domain.lower().split(".")
 
 
+# -----------------------------
+# Punycode helpers
+# -----------------------------
+
+
+def encode_digit(d):
+    """Return the punycode digit character."""
+    if 0 <= d <= 25:
+        return chr(ord("a") + d)
+    return chr(ord("0") + (d - 26))
+
+
+def adapt(delta, num_points, first_time):
+    """Adapt the bias value."""
+    if first_time:
+        delta //= 700
+    else:
+        delta //= 2
+
+    delta += delta // num_points
+
+    k = 0
+    while delta > 455:
+        delta //= 35
+        k += 36
+
+    return k + (36 * delta) // (delta + 38)
+
+
+# -----------------------------
+# Label encoding
+# -----------------------------
+
+
 def encode_label(label):
+    """Encode one domain label to punycode."""
     basic_output = ""
     all_code_points = [ord(char) for char in label]
 
@@ -15,23 +50,54 @@ def encode_label(label):
     if basic_output == label:
         return label
 
-    non_basic_code_points = []
-
-    for code_point in all_code_points:
-        if code_point > 127:
-            non_basic_code_points.append(code_point)
-
-    smallest_non_basic = min(non_basic_code_points)
     n = 128
     delta = 0
     bias = 72
+
+    output = basic_output
     handled = len(basic_output)
 
-    # TODO: Variable-length encoding
+    if basic_output:
+        output += "-"
 
-    final_output = "xn--" + basic_output + "-"
+    while handled < len(all_code_points):
+        m = min(code_point for code_point in all_code_points if code_point >= n)
 
-    return final_output
+        delta += (m - n) * (handled + 1)
+        n = m
+
+        for code_point in all_code_points:
+            if code_point < n:
+                delta += 1
+
+            if code_point == n:
+                q = delta
+                k = 36
+
+                while True:
+                    if k <= bias:
+                        t = 1
+                    elif k >= bias + 26:
+                        t = 26
+                    else:
+                        t = k - bias
+
+                    if q < t:
+                        break
+
+                    output += encode_digit(t + ((q - t) % (36 - t)))
+                    q = (q - t) // (36 - t)
+                    k += 36
+
+                output += encode_digit(q)
+                bias = adapt(delta, handled + 1, handled == len(basic_output))
+                delta = 0
+                handled += 1
+
+        delta += 1
+        n += 1
+
+    return "xn--" + output
 
 
 encoded_parts = []
